@@ -1,0 +1,10 @@
+.venv/
+.agents/
+.claude/
+private/
+reports/
+__pycache__/
+*.pyc
+.env
+HUONG_DAN*.md
+.streamlit/secrets.toml
