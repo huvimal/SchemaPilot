@@ -1,52 +1,44 @@
-from functools import lru_cache
-from fastapi import FastAPI,HTTPException
-from pydantic import BaseModel,ConfigDict,Field
+"""HTTP API: uvicorn api:app --host 127.0.0.1 --port 8521"""
+from contextlib import asynccontextmanager
 
-app=FastAPI(title='SchemaPilot — local read-only analytics')
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+from schemapilot import __version__
+from schemapilot.database import QueryError
+from schemapilot.generate import ModelError
+from schemapilot.service import Service
 
 
 class Question(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    question:str=Field(min_length=1,max_length=500)
+    question: str = Field(min_length=3, max_length=500, pattern=r"\S")
 
 
-class ReviewedSQL(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    sql:str=Field(min_length=1,max_length=6000)
-    row_limit:int=Field(default=50,ge=1,le=100)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.service = Service()
+    yield
 
 
-@lru_cache(maxsize=1)
-def planner():
-    from planner import Planner
-    return Planner()
+app = FastAPI(title="SchemaPilot", version=__version__, lifespan=lifespan)
 
 
-@app.post('/propose')
-def propose(request:Question):
-    try:
-        return planner().propose(request.question)
-    except ValueError as exc:
-        raise HTTPException(422,str(exc)) from None
-
-
-@app.post('/execute')
-def execute(request:ReviewedSQL):
-    try:
-        from database import execute as run
-        return run(request.sql,request.row_limit)
-    except ValueError as exc:
-        raise HTTPException(422,str(exc)) from None
-    except Exception:
-        raise HTTPException(400,'Database rejected or timed out the query') from None
-
-
-@app.get('/health')
+@app.get("/health")
 def health():
-    from database import connect
+    return {"status": "ok", "model": bool(app.state.service.llm)}
+
+
+@app.get("/schema")
+def schema():
+    return {"schema": app.state.service.schema}
+
+
+@app.post("/ask")
+def ask(body: Question):
+    """Always returns the SQL that ran, so the caller can check how the number was made."""
     try:
-        with connect() as conn:
-            user,readonly=conn.execute('SELECT current_user,current_setting(%s)',('transaction_read_only',)).fetchone()
-        return {'ready':readonly=='on','database_user':user,'transaction_read_only':readonly}
-    except Exception:
-        raise HTTPException(503,'Dedicated database is not ready') from None
+        return app.state.service.answer(body.question)
+    except ModelError as error:
+        raise HTTPException(502, str(error)) from None
+    except QueryError as error:
+        raise HTTPException(503, str(error)) from None

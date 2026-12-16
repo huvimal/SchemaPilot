@@ -1,14 +1,65 @@
-name: SchemaPilot unit checks
-on: [push, pull_request]
+name: checks
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
 permissions:
   contents: read
 jobs:
-  unit:
-    runs-on: ubuntu-24.04
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:17
+        env: {POSTGRES_PASSWORD: postgres}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-      - run: python -m pip install -r requirements.txt
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: "requirements*.txt"}
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: python -m schemapilot.database
       - run: python -m unittest discover -s tests -v
+      - run: python -m schemapilot.evaluate --attacks
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up --build --detach
+      - name: Ask the running service
+        run: |
+          for i in $(seq 60); do curl -fs http://127.0.0.1:8521/health && break || sleep 2; done
+          curl -fs -X POST http://127.0.0.1:8521/ask -H 'Content-Type: application/json' -d '{"question":"Lợi nhuận năm 2025 là bao nhiêu?"}' | tee /dev/stderr | grep -q 1908361000
+  # Measures open models on the free runner. Add the label "benchmark-llm" to run it.
+  llm:
+    if: github.event.action == 'labeled' && github.event.label.name == 'benchmark-llm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen2.5-coder:3b", "qwen2.5-coder:7b"]
+    env: {LLM_MODEL: "${{ matrix.model }}", LLM_BASE_URL: "http://127.0.0.1:11434/v1", OLLAMA_CONTEXT_LENGTH: "8192"}
+    services:
+      db:
+        image: postgres:17
+        env: {POSTGRES_PASSWORD: postgres}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt
+      - name: Start Ollama with a larger context window
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          nohup ollama serve > ollama.log 2>&1 &
+          for i in $(seq 60); do curl -fs http://127.0.0.1:11434/api/version && break || sleep 1; done
+          ollama pull "$LLM_MODEL"
+      - run: python -m schemapilot.database
+      - run: python -m schemapilot.evaluate --llm | tee -a "$GITHUB_STEP_SUMMARY"

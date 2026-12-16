@@ -1,85 +1,60 @@
-import json
-from pathlib import Path
+"""Streamlit demo: streamlit run app.py"""
+import pandas as pd
+import sqlglot
 import streamlit as st
 
-ROOT=Path(__file__).resolve().parent
+from schemapilot.database import QueryError
+from schemapilot.generate import ModelError
+from schemapilot.service import Service
+
+EXAMPLES = ["Top 5 khách hàng mang lại doanh thu nhiều nhất, kèm số tiền", "Xe nào tốn tiền sửa chữa nhiều nhất? Cho biển số và số tiền",
+            "Mỗi tài xế đã giao bao nhiêu chuyến trong năm 2026?"]
+
+st.set_page_config(page_title="SchemaPilot", page_icon="🚚", layout="wide")
 
 
-@st.cache_resource
-def planner():
-    from planner import Planner
-    return Planner()
+@st.cache_resource(show_spinner="Đang đọc cấu trúc dữ liệu...")
+def service():
+    return Service()
 
 
-@st.cache_resource
-def experimental():
-    from experimental import T5Proposer
-    return T5Proposer()
-
-
-def main():
-    st.set_page_config(page_title='SchemaPilot',layout='wide')
-    st.title('SchemaPilot')
-    st.caption('English sales question → inspectable SQL proposal → PostgreSQL read-only result')
-    st.info('Fictional sales data. Default mode matches eight curated analytics plans with a real local embedding model; it does not generate arbitrary SQL. Review proposals before execution.')
-    mode=st.selectbox('Mode',['Semantic catalog','Experimental T5'])
-    question=st.text_area('English question','Plot monthly paid sales totals in 2025.',max_chars=500)
-    limit=st.slider('Maximum returned rows',1,100,50)
-    if st.button('Propose SQL'):
-        st.session_state.pop('proposal',None)
-        try:
-            with st.spinner('Preparing a local proposal...'):
-                result=(planner() if mode=='Semantic catalog' else experimental()).propose(question)
-            st.session_state.proposal={'question':question,'mode':mode,'value':result}
-        except Exception as exc:
-            st.error(f'Proposal unavailable: {type(exc).__name__}: {exc}')
-    saved=st.session_state.get('proposal')
-    if saved:
-        result=saved['value']
-        if saved['question']!=question or saved['mode']!=mode:
-            st.warning('Question/mode changed. Generate a new proposal before executing.')
-            return
-        if result['status']!='proposed':
-            st.warning(result.get('reason','Proposal was not accepted'))
-            st.json(result)
-            if mode=='Semantic catalog' and result['status']=='clarify':
-                from catalog import PLANS,compile_plan
-                metric=st.selectbox('Confirm intended metric',list(PLANS))
-                period=st.selectbox('Confirm period',['2024','2025','All time']) if metric not in ('products','customer_count') else None
-                if period is None:
-                    st.caption('Static records have no creation-date field; this selection uses the current snapshot without a period filter.')
-                if st.button('Create proposal from my selection'):
-                    from database import schema
-                    year=None if period is None or period=='All time' else int(period)
-                    actual=schema()
-                    st.session_state.proposal={'question':question,'mode':mode,'value':{'status':'proposed',
-                        'mode':'human-confirmed catalog selection, not automatic model success','plan':metric,'year':year,
-                        'sql':compile_plan(metric,year),'retrieved_schema':{t:actual[t] for t in PLANS[metric]['tables']},
-                        'business_rule':'Human chose the metric/period. Paid orders only for revenue/spending/units; static product/customer records have no date filter.'}}
-                    st.rerun()
-        else:
-            st.code(result['sql'],language='sql')
-            st.caption(result.get('business_rule','Experimental SQL can be semantically wrong even when it passes validation.'))
-            with st.expander('Retrieved database schema and proposal evidence'):
-                st.json(result)
-            if st.button('Run reviewed SQL'):
-                try:
-                    from database import execute
-                    outcome=execute(result['sql'],limit)
-                    st.dataframe(outcome['rows'],hide_index=True)
-                    st.caption(f"{outcome['row_count']} rows; {outcome['seconds']:.3f} seconds; PostgreSQL READ ONLY transaction. Money is serialized as decimal strings.")
-                    if outcome['truncated']:
-                        st.warning('Additional rows were omitted by the enforced limit.')
-                    st.download_button('Download result JSON',json.dumps(outcome,indent=2),'schemapilot-result.json','application/json')
-                except Exception as exc:
-                    st.error(f'Query rejected/failed: {type(exc).__name__}: {exc}')
-    path=ROOT/'benchmarks/run-v1.json'
-    if path.exists():
-        with st.expander('Frozen local evaluation'):
-            report=json.loads(path.read_text(encoding='utf-8'))
-            st.json(report['summary'])
-            st.caption('Small authored set, fictional database, no production or universal SQL-accuracy claim.')
-
-
-if __name__=='__main__':
-    main()
+st.title("Hỏi dữ liệu đội xe")
+st.caption("Dữ liệu công ty vận tải giả lập, 1.200 chuyến từ 01/01/2025 đến 01/12/2026.")
+with st.sidebar:
+    st.caption("Chế độ: " + ("mô hình viết SQL" if service().llm else "chỉ trả lời câu hỏi đã có SQL mẫu"))
+    with st.expander("Cấu trúc dữ liệu"):
+        st.code(service().schema, language=None)
+picked = st.pills("Câu hỏi mẫu", EXAMPLES, label_visibility="collapsed")
+question = st.text_input("Câu hỏi", value=picked or "", placeholder="Ví dụ: Lợi nhuận năm 2025 là bao nhiêu?", max_chars=500)
+if question.strip():
+    try:
+        with st.spinner("Đang truy vấn..."):
+            result = service().answer(question)
+    except (ModelError, QueryError) as error:
+        st.error(str(error))
+        st.stop()
+    if result["mode"] == "no_match":
+        st.warning("Chưa có SQL mẫu cho câu này. Đặt LLM_MODEL để mô hình tự viết SQL, hoặc thử câu gần giống:")
+        st.markdown("\n".join(f"- {s}" for s in result["suggestions"]))
+        st.stop()
+    if result["error"]:
+        st.error(f"Không tạo được câu truy vấn hợp lệ: {result['error']}")
+    else:
+        table = pd.DataFrame(result["rows"], columns=result["columns"])
+        for column in table:
+            if table[column].map(lambda v: hasattr(v, "quantize")).any():
+                table[column] = table[column].astype(float)
+        answer, chart = st.columns([3, 2], gap="large")
+        answer.dataframe(table, hide_index=True, width="stretch")
+        numbers = table.select_dtypes("number").columns
+        if 1 < len(table) <= 31 and len(table.columns) == 2 and len(numbers):
+            value = numbers[-1]
+            chart.bar_chart(table, x=next(c for c in table.columns if c != value), y=value, horizontal=True, sort=False)
+    if result["mode"] == "solved_question" and result["matched_question"] != result["question"]:
+        st.info(f"Dùng SQL mẫu của câu: {result['matched_question']}")
+    st.subheader("Câu SQL đã chạy")
+    st.caption("Hãy đọc điều kiện lọc trước khi dùng con số này." + (f" Mô hình đã tự sửa {result['repairs']} lần." if result.get("repairs") else ""))
+    try:
+        st.code(sqlglot.transpile(result["sql"], read="postgres", write="postgres", pretty=True)[0], language="sql")
+    except sqlglot.errors.SqlglotError:
+        st.code(result["sql"], language="sql")
