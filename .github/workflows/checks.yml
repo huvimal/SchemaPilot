@@ -14,7 +14,7 @@ jobs:
         image: postgres:17
         env: {POSTGRES_PASSWORD: postgres}
         ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -35,7 +35,7 @@ jobs:
           curl -fs -X POST http://127.0.0.1:8521/ask -H 'Content-Type: application/json' -d '{"question":"Lợi nhuận năm 2025 là bao nhiêu?"}' | tee /dev/stderr | grep -q 1908361000
   # Measures open models on the free runner. Add the label "benchmark-llm" to run it.
   llm:
-    if: contains(github.event.pull_request.labels.*.name, 'benchmark-llm')
+    if: github.event.action == 'labeled' && github.event.label.name == 'benchmark-llm'
     runs-on: ubuntu-latest
     timeout-minutes: 330
     strategy:
@@ -48,7 +48,7 @@ jobs:
         image: postgres:17
         env: {POSTGRES_PASSWORD: postgres}
         ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

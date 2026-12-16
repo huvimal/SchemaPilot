@@ -19,7 +19,7 @@ def service():
 
 
 st.title("Hỏi dữ liệu đội xe")
-st.caption("Dữ liệu công ty vận tải giả lập, 1.200 chuyến từ tháng 1/2025 đến tháng 12/2026.")
+st.caption("Dữ liệu công ty vận tải giả lập, 1.200 chuyến từ 01/01/2025 đến 01/12/2026.")
 with st.sidebar:
     st.caption("Chế độ: " + ("mô hình viết SQL" if service().llm else "chỉ trả lời câu hỏi đã có SQL mẫu"))
     with st.expander("Cấu trúc dữ liệu"):
@@ -49,7 +49,7 @@ if question.strip():
         numbers = table.select_dtypes("number").columns
         if 1 < len(table) <= 31 and len(table.columns) == 2 and len(numbers):
             value = numbers[-1]
-            chart.bar_chart(table, x=next(c for c in table.columns if c != value), y=value, horizontal=True)
+            chart.bar_chart(table, x=next(c for c in table.columns if c != value), y=value, horizontal=True, sort=False)
     if result["mode"] == "solved_question" and result["matched_question"] != result["question"]:
         st.info(f"Dùng SQL mẫu của câu: {result['matched_question']}")
     st.subheader("Câu SQL đã chạy")
