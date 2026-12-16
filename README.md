@@ -14,7 +14,7 @@ Ask a transport company's database a question in Vietnamese and get the answer, 
 | + business rules | 20/40 | 30/40 |
 | **+ three similar solved questions** | **28/40** | **36/40** |
 
-With only the schema, 7B returned a wrong table without any error for 18 of 40 questions. The SQL was valid but the meaning was off, for example counting cancelled trips as revenue. Six lines of business rules fixed half of that. The app therefore always shows its SQL.
+With only the schema, 7B returned a wrong table without any error for 18 of 40 questions. The SQL was valid, but a schema does not say that only delivered trips count as revenue, or when a trip is late. Six lines of business rules fixed half of that. The app therefore always shows its SQL.
 
 Among the four questions 7B still missed, one was "how many delivered trips have no payment at all": its join dropped exactly those trips. Another, comparing revenue in 2025 and 2026, has the right numbers side by side in one row, but the test expected two rows, so it counts as wrong.
 
